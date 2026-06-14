@@ -1,0 +1,908 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>VisionAI — Object Detection & Tracking</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;700;900&family=Share+Tech+Mono&family=Inter:wght@300;400;500&display=swap" rel="stylesheet"/>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.10.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.2/dist/coco-ssd.min.js"></script>
+<style>
+  :root {
+    --bg: #000;
+    --panel: #080810;
+    --border: rgba(0,255,170,0.2);
+    --accent: #00ffaa;
+    --accent2: #ff3e6c;
+    --accent3: #ffd700;
+    --text: #e0fff8;
+    --muted: #4a7a6a;
+    --hud: rgba(0,0,0,0.85);
+  }
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Inter', sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* CRT scanline overlay */
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.03) 2px, rgba(0,0,0,0.03) 4px);
+    pointer-events: none;
+    z-index: 1000;
+  }
+
+  .container {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 20px;
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Header */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 0 24px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 24px;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .logo {
+    font-family: 'Orbitron', monospace;
+    font-weight: 900;
+    font-size: 1.8rem;
+    letter-spacing: 4px;
+    color: var(--accent);
+    text-shadow: 0 0 20px rgba(0,255,170,0.5), 0 0 40px rgba(0,255,170,0.2);
+    animation: flicker 4s ease-in-out infinite;
+  }
+  @keyframes flicker {
+    0%,90%,100%{opacity:1;} 92%,94%{opacity:0.8;} 93%{opacity:0.95;}
+  }
+
+  .logo span { color: var(--accent2); }
+
+  .header-badges { display: flex; gap: 10px; flex-wrap: wrap; }
+  .hbadge {
+    background: rgba(0,255,170,0.08);
+    border: 1px solid rgba(0,255,170,0.25);
+    border-radius: 6px;
+    padding: 5px 12px;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 1px;
+    color: var(--accent);
+  }
+  .hbadge.red { background: rgba(255,62,108,0.08); border-color: rgba(255,62,108,0.25); color: var(--accent2); }
+
+  /* Main grid */
+  .main-grid {
+    display: grid;
+    grid-template-columns: 1fr 280px;
+    gap: 20px;
+  }
+  @media(max-width:900px){.main-grid{grid-template-columns:1fr;}}
+
+  /* Video container */
+  .video-wrap {
+    position: relative;
+    background: #000;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    aspect-ratio: 16/9;
+  }
+
+  video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  canvas#overlay {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  /* HUD elements on video */
+  .hud-corner {
+    position: absolute;
+    width: 20px; height: 20px;
+    border-color: var(--accent);
+    border-style: solid;
+    opacity: 0.6;
+  }
+  .hud-corner.tl { top: 10px; left: 10px; border-width: 2px 0 0 2px; }
+  .hud-corner.tr { top: 10px; right: 10px; border-width: 2px 2px 0 0; }
+  .hud-corner.bl { bottom: 10px; left: 10px; border-width: 0 0 2px 2px; }
+  .hud-corner.br { bottom: 10px; right: 10px; border-width: 0 2px 2px 0; }
+
+  .hud-fps {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    background: var(--hud);
+    border: 1px solid rgba(0,255,170,0.3);
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 11px;
+    color: var(--accent);
+    letter-spacing: 1px;
+  }
+
+  .hud-status {
+    position: absolute;
+    top: 14px;
+    left: 14px;
+    background: var(--hud);
+    border: 1px solid rgba(0,255,170,0.3);
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 1px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .status-dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--muted);
+  }
+  .status-dot.active { background: var(--accent); box-shadow: 0 0 6px var(--accent); animation: blink 1s ease-in-out infinite; }
+  @keyframes blink{0%,100%{opacity:1;}50%{opacity:0.4;}}
+
+  .scan-line {
+    position: absolute;
+    left: 0; right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    opacity: 0;
+    top: 0;
+    pointer-events: none;
+  }
+  .scan-line.active {
+    opacity: 0.4;
+    animation: scanDown 3s linear infinite;
+  }
+  @keyframes scanDown {
+    0%{top:0%;opacity:0;}
+    5%{opacity:0.4;}
+    95%{opacity:0.4;}
+    100%{top:100%;opacity:0;}
+  }
+
+  .no-feed {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    font-family: 'Share Tech Mono', monospace;
+  }
+  .no-feed-icon { font-size: 3rem; opacity: 0.3; }
+  .no-feed-text { color: var(--muted); font-size: 0.85rem; letter-spacing: 1px; }
+
+  /* Controls */
+  .ctrl-bar {
+    display: flex;
+    gap: 10px;
+    margin-top: 14px;
+    flex-wrap: wrap;
+  }
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 11px 22px;
+    border-radius: 8px;
+    border: 1px solid;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 0.82rem;
+    letter-spacing: 1px;
+    cursor: pointer;
+    transition: all 0.2s;
+    text-transform: uppercase;
+  }
+  .btn-primary {
+    background: rgba(0,255,170,0.1);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .btn-primary:hover { background: rgba(0,255,170,0.2); box-shadow: 0 0 16px rgba(0,255,170,0.2); }
+  .btn-primary:disabled { opacity: 0.3; cursor: not-allowed; }
+  .btn-danger {
+    background: rgba(255,62,108,0.1);
+    border-color: var(--accent2);
+    color: var(--accent2);
+  }
+  .btn-danger:hover { background: rgba(255,62,108,0.2); }
+  .btn-neutral {
+    background: rgba(255,255,255,0.05);
+    border-color: rgba(255,255,255,0.1);
+    color: rgba(255,255,255,0.5);
+  }
+  .btn-neutral:hover { background: rgba(255,255,255,0.1); color: var(--text); }
+
+  /* Sidebar */
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .panel-head {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .panel-head .count {
+    background: rgba(0,255,170,0.1);
+    color: var(--accent);
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-size: 9px;
+  }
+
+  /* Object list */
+  .obj-list {
+    padding: 10px;
+    max-height: 260px;
+    overflow-y: auto;
+  }
+  .obj-list::-webkit-scrollbar { width: 4px; }
+  .obj-list::-webkit-scrollbar-track { background: transparent; }
+  .obj-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  .obj-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+    border-radius: 6px;
+    margin-bottom: 4px;
+    font-size: 0.8rem;
+    border: 1px solid transparent;
+    animation: slideIn 0.2s ease;
+    transition: all 0.2s;
+  }
+  .obj-item:hover { background: rgba(0,255,170,0.04); border-color: rgba(0,255,170,0.1); }
+  @keyframes slideIn{ from{opacity:0;transform:translateX(-6px);}to{opacity:1;transform:translateX(0);} }
+
+  .obj-name { font-family: 'Share Tech Mono', monospace; color: var(--text); letter-spacing: 0.5px; }
+  .obj-conf {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 0.72rem;
+    padding: 2px 7px;
+    border-radius: 4px;
+  }
+  .obj-id {
+    font-size: 0.68rem;
+    color: var(--muted);
+    font-family: 'Share Tech Mono', monospace;
+    margin-right: 6px;
+  }
+  .no-objs { color: var(--muted); font-family: 'Share Tech Mono', monospace; font-size: 0.78rem; text-align: center; padding: 20px; letter-spacing: 1px; }
+
+  /* Stats */
+  .stats-grid { padding: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stat-box {
+    background: rgba(0,0,0,0.3);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    text-align: center;
+  }
+  .stat-val { font-family: 'Orbitron', monospace; font-size: 1.5rem; font-weight: 700; color: var(--accent); }
+  .stat-label { font-family: 'Share Tech Mono', monospace; font-size: 8px; letter-spacing: 1.5px; color: var(--muted); text-transform: uppercase; margin-top: 3px; }
+
+  /* Confidence chart */
+  .conf-chart { padding: 12px; }
+  .conf-row { margin-bottom: 8px; }
+  .conf-row-head { display: flex; justify-content: space-between; font-size: 0.75rem; margin-bottom: 4px; }
+  .conf-row-label { font-family: 'Share Tech Mono', monospace; color: var(--muted); }
+  .conf-row-val { font-family: 'Share Tech Mono', monospace; color: var(--accent3); }
+  .conf-bar { height: 4px; background: rgba(255,255,255,0.06); border-radius: 2px; overflow: hidden; }
+  .conf-fill { height: 100%; border-radius: 2px; transition: width 0.3s; }
+
+  /* Settings */
+  .settings-panel { padding: 14px 16px; }
+  .setting-row { margin-bottom: 12px; }
+  .setting-label { font-family: 'Share Tech Mono', monospace; font-size: 10px; letter-spacing: 1px; color: var(--muted); margin-bottom: 6px; display: flex; justify-content: space-between; }
+  .setting-label span { color: var(--accent3); }
+
+  input[type=range] {
+    -webkit-appearance: none;
+    width: 100%; height: 3px;
+    background: rgba(255,255,255,0.08);
+    border-radius: 2px;
+    outline: none; cursor: pointer;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 12px; height: 12px;
+    background: var(--accent);
+    border-radius: 50%;
+    box-shadow: 0 0 8px rgba(0,255,170,0.5);
+  }
+
+  select {
+    background: rgba(0,0,0,0.5);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    padding: 7px 10px;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 0.78rem;
+    width: 100%;
+    cursor: pointer;
+    outline: none;
+    appearance: none;
+  }
+
+  /* Image upload */
+  .upload-zone {
+    border: 2px dashed rgba(0,255,170,0.2);
+    border-radius: 10px;
+    padding: 20px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.2s;
+    margin-top: 14px;
+  }
+  .upload-zone:hover { border-color: var(--accent); background: rgba(0,255,170,0.04); }
+  .upload-zone p { font-family: 'Share Tech Mono', monospace; font-size: 0.75rem; color: var(--muted); letter-spacing: 1px; margin-top: 8px; }
+  #fileInput { display: none; }
+
+  /* Loading overlay */
+  .loading-overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(0,0,0,0.85);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    z-index: 10;
+  }
+  .loading-text { font-family: 'Share Tech Mono', monospace; font-size: 0.85rem; color: var(--accent); letter-spacing: 2px; }
+  .spinner-ring {
+    width: 48px; height: 48px;
+    border: 3px solid rgba(0,255,170,0.1);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 1s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .progress-bar-load { width: 200px; height: 3px; background: rgba(255,255,255,0.06); border-radius: 2px; }
+  .progress-bar-fill { height: 100%; background: var(--accent); border-radius: 2px; transition: width 0.3s; width: 0%; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header>
+    <div class="logo">VISION<span>AI</span></div>
+    <div class="header-badges">
+      <span class="hbadge">COCO-SSD</span>
+      <span class="hbadge">TensorFlow.js</span>
+      <span class="hbadge">SORT Tracking</span>
+      <span class="hbadge red">CodeAlpha Task 4</span>
+    </div>
+  </header>
+
+  <div class="main-grid">
+
+    <!-- Video / Canvas -->
+    <div>
+      <div class="video-wrap" id="videoWrap">
+        <!-- HUD corners -->
+        <div class="hud-corner tl"></div>
+        <div class="hud-corner tr"></div>
+        <div class="hud-corner bl"></div>
+        <div class="hud-corner br"></div>
+
+        <!-- No feed message -->
+        <div class="no-feed" id="noFeed">
+          <div class="no-feed-icon">📷</div>
+          <div class="no-feed-text">[ NO VIDEO FEED ]</div>
+          <div style="color:var(--muted);font-family:'Share Tech Mono',monospace;font-size:0.7rem;letter-spacing:1px;">Start camera or upload image to begin</div>
+        </div>
+
+        <!-- Loading overlay -->
+        <div class="loading-overlay" id="loadingOverlay" style="display:none;">
+          <div class="spinner-ring"></div>
+          <div class="loading-text" id="loadingText">LOADING MODEL</div>
+          <div class="progress-bar-load"><div class="progress-bar-fill" id="modelProgress"></div></div>
+        </div>
+
+        <video id="video" autoplay playsinline muted style="display:none;"></video>
+        <img id="imagePreview" style="display:none;position:absolute;inset:0;width:100%;height:100%;object-fit:contain;"/>
+        <canvas id="overlay"></canvas>
+
+        <div class="hud-status" id="hudStatus"><div class="status-dot" id="statusDot"></div><span id="statusText">STANDBY</span></div>
+        <div class="hud-fps" id="fpsDisplay">0 FPS</div>
+        <div class="scan-line" id="scanLine"></div>
+      </div>
+
+      <!-- Controls -->
+      <div class="ctrl-bar">
+        <button class="btn btn-primary" id="camBtn" onclick="toggleCamera()">◉ START CAMERA</button>
+        <button class="btn btn-neutral" onclick="document.getElementById('fileInput').click()">⬆ UPLOAD IMAGE</button>
+        <button class="btn btn-danger" id="stopBtn" onclick="stopAll()" disabled>■ STOP</button>
+        <button class="btn btn-neutral" onclick="captureFrame()">📷 CAPTURE</button>
+      </div>
+      <input type="file" id="fileInput" accept="image/*" onchange="handleImage(event)"/>
+    </div>
+
+    <!-- Sidebar -->
+    <div class="sidebar">
+
+      <!-- Stats -->
+      <div class="panel">
+        <div class="panel-head">Live Statistics</div>
+        <div class="stats-grid">
+          <div class="stat-box">
+            <div class="stat-val" id="statTotal">0</div>
+            <div class="stat-label">Detected</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-val" id="statUniq">0</div>
+            <div class="stat-label">Unique IDs</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-val" id="statFPS">0</div>
+            <div class="stat-label">FPS</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-val" id="statFrames">0</div>
+            <div class="stat-label">Frames</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Detected objects -->
+      <div class="panel" style="flex:1;">
+        <div class="panel-head">
+          Detected Objects
+          <span class="count" id="objCount">0</span>
+        </div>
+        <div class="obj-list" id="objList">
+          <div class="no-objs">[ AWAITING FEED ]</div>
+        </div>
+      </div>
+
+      <!-- Confidence chart -->
+      <div class="panel">
+        <div class="panel-head">Top Detections</div>
+        <div class="conf-chart" id="confChart">
+          <div style="color:var(--muted);font-family:'Share Tech Mono',monospace;font-size:0.75rem;text-align:center;padding:10px;letter-spacing:1px;">No detections yet</div>
+        </div>
+      </div>
+
+      <!-- Settings -->
+      <div class="panel">
+        <div class="panel-head">Settings</div>
+        <div class="settings-panel">
+          <div class="setting-row">
+            <div class="setting-label">Min Confidence <span id="confThreshVal">50%</span></div>
+            <input type="range" id="confThresh" min="10" max="95" value="50" oninput="document.getElementById('confThreshVal').textContent=this.value+'%'">
+          </div>
+          <div class="setting-row">
+            <div class="setting-label">Box Style</div>
+            <select id="boxStyle">
+              <option value="corner">Corner Markers</option>
+              <option value="full">Full Rectangle</option>
+              <option value="dot">Center Dot</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div class="setting-label">Color Mode</div>
+            <select id="colorMode">
+              <option value="class">By Class</option>
+              <option value="conf">By Confidence</option>
+              <option value="fixed">Fixed Green</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+let model = null;
+let stream = null;
+let detectInterval = null;
+let frameCount = 0;
+let fps = 0;
+let fpsTimer = Date.now();
+let totalFrames = 0;
+let isRunning = false;
+let trackerMap = new Map(); // Simple SORT-like tracker
+let nextTrackId = 1;
+let allTrackIds = new Set();
+let currentMode = 'none'; // 'camera' | 'image'
+
+const CLASS_COLORS = {
+  person:'#00ffaa', car:'#ff3e6c', bicycle:'#ffd700', motorcycle:'#ff9f1c',
+  bus:'#7b2fff', truck:'#00c8ff', cat:'#ff6b6b', dog:'#ff9eb5',
+  bird:'#90ee90', chair:'#dda0dd', bottle:'#87ceeb', laptop:'#ffa07a',
+  cell_phone:'#98fb98', book:'#f0e68c', cup:'#d2691e', tv:'#4fc3f7',
+  keyboard:'#ce93d8', mouse:'#a5d6a7', remote:'#ef9a9a', clock:'#80cbc4',
+};
+function getColor(cls, conf) {
+  const mode = document.getElementById('colorMode').value;
+  if (mode === 'fixed') return '#00ffaa';
+  if (mode === 'conf') {
+    const h = Math.round(conf * 120);
+    return `hsl(${h},100%,55%)`;
+  }
+  return CLASS_COLORS[cls] || '#00ffaa';
+}
+
+// ═══════════════════════════════════════════════
+// MODEL LOADING
+// ═══════════════════════════════════════════════
+async function loadModel() {
+  const overlay = document.getElementById('loadingOverlay');
+  const txt = document.getElementById('loadingText');
+  const prog = document.getElementById('modelProgress');
+  overlay.style.display = 'flex';
+  document.getElementById('noFeed').style.display = 'none';
+
+  txt.textContent = 'INITIALIZING TF.js';
+  prog.style.width = '20%';
+  await new Promise(r => setTimeout(r, 200));
+
+  txt.textContent = 'LOADING COCO-SSD MODEL';
+  prog.style.width = '60%';
+
+  model = await cocoSsd.load({ base: 'mobilenet_v2' });
+
+  prog.style.width = '100%';
+  txt.textContent = 'MODEL READY';
+  await new Promise(r => setTimeout(r, 400));
+  overlay.style.display = 'none';
+}
+
+// ═══════════════════════════════════════════════
+// CAMERA
+// ═══════════════════════════════════════════════
+async function toggleCamera() {
+  if (isRunning && currentMode === 'camera') { stopAll(); return; }
+  stopAll();
+
+  if (!model) await loadModel();
+
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } } });
+    const video = document.getElementById('video');
+    video.srcObject = stream;
+    video.style.display = 'block';
+    document.getElementById('imagePreview').style.display = 'none';
+    await new Promise(r => video.onloadedmetadata = r);
+    video.play();
+
+    isRunning = true;
+    currentMode = 'camera';
+    setStatus('LIVE', true);
+    document.getElementById('camBtn').textContent = '◉ STOP CAMERA';
+    document.getElementById('stopBtn').disabled = false;
+    document.getElementById('scanLine').classList.add('active');
+
+    resizeCanvas();
+    detectInterval = setInterval(() => detectFrame(video), 100);
+  } catch(e) {
+    setStatus('CAM ERROR', false);
+    alert('Camera access denied or not available. Try uploading an image instead.');
+  }
+}
+
+async function handleImage(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  stopAll();
+  if (!model) await loadModel();
+
+  const img = document.getElementById('imagePreview');
+  img.src = URL.createObjectURL(file);
+  img.style.display = 'block';
+  document.getElementById('video').style.display = 'none';
+  document.getElementById('noFeed').style.display = 'none';
+
+  img.onload = async () => {
+    isRunning = true;
+    currentMode = 'image';
+    setStatus('IMAGE MODE', true);
+    document.getElementById('stopBtn').disabled = false;
+    resizeCanvas();
+    await detectImage(img);
+  };
+}
+
+function stopAll() {
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  if (detectInterval) { clearInterval(detectInterval); detectInterval = null; }
+  const video = document.getElementById('video');
+  video.srcObject = null;
+  video.style.display = 'none';
+  document.getElementById('imagePreview').style.display = 'none';
+  document.getElementById('noFeed').style.display = 'flex';
+  clearCanvas();
+  isRunning = false;
+  currentMode = 'none';
+  setStatus('STANDBY', false);
+  document.getElementById('camBtn').textContent = '◉ START CAMERA';
+  document.getElementById('stopBtn').disabled = true;
+  document.getElementById('scanLine').classList.remove('active');
+}
+
+// ═══════════════════════════════════════════════
+// DETECTION
+// ═══════════════════════════════════════════════
+async function detectFrame(video) {
+  if (!model || !isRunning) return;
+  const minConf = parseInt(document.getElementById('confThresh').value) / 100;
+
+  try {
+    const predictions = await model.detect(video, 20, minConf);
+    updateTracker(predictions);
+    drawDetections(video, predictions);
+    updateUI(predictions);
+    updateFPS();
+  } catch(e) { /* skip frame */ }
+}
+
+async function detectImage(img) {
+  if (!model) return;
+  const minConf = parseInt(document.getElementById('confThresh').value) / 100;
+  try {
+    const predictions = await model.detect(img, 20, minConf);
+    updateTracker(predictions);
+    drawDetections(img, predictions);
+    updateUI(predictions);
+  } catch(e) { console.error(e); }
+}
+
+// ═══════════════════════════════════════════════
+// SIMPLE SORT-LIKE TRACKER
+// ═══════════════════════════════════════════════
+function iouBox(a, b) {
+  const ax1=a[0],ay1=a[1],ax2=a[0]+a[2],ay2=a[1]+a[3];
+  const bx1=b[0],by1=b[1],bx2=b[0]+b[2],by2=b[1]+b[3];
+  const ix1=Math.max(ax1,bx1),iy1=Math.max(ay1,by1);
+  const ix2=Math.min(ax2,bx2),iy2=Math.min(ay2,by2);
+  const iw=Math.max(0,ix2-ix1),ih=Math.max(0,iy2-iy1);
+  const inter=iw*ih;
+  return inter/(a[2]*a[3]+b[2]*b[3]-inter);
+}
+
+function updateTracker(predictions) {
+  const newMap = new Map();
+  predictions.forEach(pred => {
+    let bestId = null, bestIou = 0.3;
+    trackerMap.forEach((tracked, id) => {
+      if (tracked.class !== pred.class) return;
+      const iou = iouBox(tracked.bbox, pred.bbox);
+      if (iou > bestIou) { bestIou = iou; bestId = id; }
+    });
+    if (bestId !== null) {
+      newMap.set(bestId, { ...pred, trackId: bestId });
+      trackerMap.delete(bestId);
+    } else {
+      const id = nextTrackId++;
+      allTrackIds.add(id);
+      newMap.set(id, { ...pred, trackId: id });
+    }
+  });
+  trackerMap = newMap;
+}
+
+// ═══════════════════════════════════════════════
+// DRAWING
+// ═══════════════════════════════════════════════
+function resizeCanvas() {
+  const wrap = document.getElementById('videoWrap');
+  const cvs = document.getElementById('overlay');
+  cvs.width = wrap.clientWidth;
+  cvs.height = wrap.clientHeight;
+}
+
+function drawDetections(source, predictions) {
+  const cvs = document.getElementById('overlay');
+  const ctx = cvs.getContext('2d');
+  const W = cvs.width, H = cvs.height;
+
+  let srcW, srcH;
+  if (source.tagName === 'VIDEO') { srcW = source.videoWidth; srcH = source.videoHeight; }
+  else { srcW = source.naturalWidth; srcH = source.naturalHeight; }
+
+  const scaleX = W / srcW, scaleY = H / srcH;
+
+  ctx.clearRect(0,0,W,H);
+
+  const style = document.getElementById('boxStyle').value;
+  const minConf = parseInt(document.getElementById('confThresh').value) / 100;
+
+  trackerMap.forEach((pred, trackId) => {
+    if (pred.score < minConf) return;
+    const [bx, by, bw, bh] = pred.bbox;
+    const x = bx * scaleX, y = by * scaleY;
+    const w = bw * scaleX, h = bh * scaleY;
+    const color = getColor(pred.class, pred.score);
+    const conf = Math.round(pred.score * 100);
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 8;
+
+    if (style === 'full') {
+      ctx.strokeRect(x, y, w, h);
+      ctx.fillStyle = color + '18';
+      ctx.fillRect(x, y, w, h);
+    } else if (style === 'corner') {
+      const cs = Math.min(w,h) * 0.2;
+      ctx.beginPath();
+      // TL
+      ctx.moveTo(x,y+cs); ctx.lineTo(x,y); ctx.lineTo(x+cs,y);
+      // TR
+      ctx.moveTo(x+w-cs,y); ctx.lineTo(x+w,y); ctx.lineTo(x+w,y+cs);
+      // BL
+      ctx.moveTo(x,y+h-cs); ctx.lineTo(x,y+h); ctx.lineTo(x+cs,y+h);
+      // BR
+      ctx.moveTo(x+w-cs,y+h); ctx.lineTo(x+w,y+h); ctx.lineTo(x+w,y+h-cs);
+      ctx.stroke();
+      // Center cross
+      ctx.beginPath(); ctx.moveTo(x+w/2-4,y+h/2); ctx.lineTo(x+w/2+4,y+h/2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x+w/2,y+h/2-4); ctx.lineTo(x+w/2,y+h/2+4); ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(x+w/2, y+h/2, 6, 0, Math.PI*2);
+      ctx.stroke();
+    }
+
+    ctx.shadowBlur = 0;
+
+    // Label
+    const label = `${pred.class.toUpperCase()} #${trackId}`;
+    const conf2 = `${conf}%`;
+    ctx.font = 'bold 11px "Share Tech Mono", monospace';
+    const lw = ctx.measureText(label).width;
+    const lh = 16;
+    const lx = x, ly = y > 22 ? y - 22 : y + h + 4;
+
+    ctx.fillStyle = color + 'cc';
+    ctx.fillRect(lx, ly, lw + 36, lh + 4);
+
+    ctx.fillStyle = '#000';
+    ctx.fillText(label, lx + 4, ly + lh - 2);
+    ctx.font = '9px "Share Tech Mono", monospace';
+    ctx.fillStyle = '#000';
+    ctx.fillText(conf2, lx + lw + 8, ly + lh - 2);
+  });
+}
+
+function clearCanvas() {
+  const cvs = document.getElementById('overlay');
+  cvs.getContext('2d').clearRect(0,0,cvs.width,cvs.height);
+}
+
+// ═══════════════════════════════════════════════
+// UI UPDATES
+// ═══════════════════════════════════════════════
+function updateUI(predictions) {
+  totalFrames++;
+  document.getElementById('statTotal').textContent = predictions.length;
+  document.getElementById('statUniq').textContent = allTrackIds.size;
+  document.getElementById('statFrames').textContent = totalFrames;
+  document.getElementById('objCount').textContent = predictions.length;
+
+  const list = document.getElementById('objList');
+  if (!predictions.length) {
+    list.innerHTML = '<div class="no-objs">[ NO OBJECTS DETECTED ]</div>';
+  } else {
+    list.innerHTML = [...trackerMap.values()].map(p => {
+      const c = getColor(p.class, p.score);
+      const conf = Math.round(p.score*100);
+      return `<div class="obj-item">
+        <div style="display:flex;align-items:center;gap:6px;">
+          <div style="width:8px;height:8px;border-radius:50%;background:${c};box-shadow:0 0 6px ${c};flex-shrink:0;"></div>
+          <span class="obj-name">${p.class}</span>
+          <span class="obj-id">#${p.trackId}</span>
+        </div>
+        <span class="obj-conf" style="background:${c}22;color:${c};border:1px solid ${c}44;">${conf}%</span>
+      </div>`;
+    }).join('');
+  }
+
+  // Top detections chart
+  const top5 = [...trackerMap.values()].sort((a,b)=>b.score-a.score).slice(0,5);
+  const chart = document.getElementById('confChart');
+  if (!top5.length) {
+    chart.innerHTML = '<div style="color:var(--muted);font-family:\'Share Tech Mono\',monospace;font-size:0.75rem;text-align:center;padding:10px;letter-spacing:1px;">No detections yet</div>';
+  } else {
+    chart.innerHTML = top5.map(p => {
+      const c = getColor(p.class, p.score);
+      const conf = Math.round(p.score*100);
+      return `<div class="conf-row">
+        <div class="conf-row-head">
+          <span class="conf-row-label">${p.class}</span>
+          <span class="conf-row-val">${conf}%</span>
+        </div>
+        <div class="conf-bar"><div class="conf-fill" style="width:${conf}%;background:linear-gradient(90deg,${c},${c}88);"></div></div>
+      </div>`;
+    }).join('');
+  }
+}
+
+function updateFPS() {
+  frameCount++;
+  const now = Date.now();
+  if (now - fpsTimer >= 1000) {
+    fps = Math.round(frameCount * 1000 / (now - fpsTimer));
+    frameCount = 0;
+    fpsTimer = now;
+    document.getElementById('fpsDisplay').textContent = fps + ' FPS';
+    document.getElementById('statFPS').textContent = fps;
+  }
+}
+
+function setStatus(text, active) {
+  document.getElementById('statusText').textContent = text;
+  document.getElementById('statusDot').classList.toggle('active', active);
+}
+
+function captureFrame() {
+  const cvs = document.getElementById('overlay');
+  const a = document.createElement('a');
+  a.download = `visionai_capture_${Date.now()}.png`;
+  a.href = cvs.toDataURL('image/png');
+  a.click();
+}
+
+window.addEventListener('resize', () => {
+  resizeCanvas();
+  if (currentMode === 'image') detectImage(document.getElementById('imagePreview'));
+});
+
+// Pre-load model on page load for instant response
+setTimeout(loadModel, 500);
+</script>
+</body>
+</html>
